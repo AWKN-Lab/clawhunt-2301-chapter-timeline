@@ -1,0 +1,9 @@
+M1 junction-next-start-wins: CAUGHT
+M2 short-threshold-120-to-0: CAUGHT
+M3 first-start-forcing: CAUGHT
+M4 last-end-forcing: CAUGHT
+M5 hour-format-threshold: CAUGHT
+M6 min-chapters-2-to-1: CAUGHT
+M7 start-clamping: CAUGHT
+M8 pause-threshold-0.8-to-99: CAUGHT
+MUTATION CHECK: PASS (8/8)

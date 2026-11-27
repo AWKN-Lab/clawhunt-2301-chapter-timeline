@@ -1,0 +1,8 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/hatch/workspace/goals/20/hidden_files/bid-optimize-20261127/2301-build
+collected 46 items
+
+tests/test_calibrate.py ..............................................   [100%]
+
+============================== 46 passed in 0.09s ==============================

@@ -1,0 +1,21 @@
+task: S5-IP-014
+problem_id: 2301
+title: 会员空间平台 · 章节边界校准与时间轴文本生成
+duration_seconds: 1800
+segments_file: data/segments.json
+cases_file: data/cases.jsonl
+cases: 13
+kinds:
+  gap: 2
+  overlap: 2
+  short: 2
+  out_of_bounds: 1
+  first_start: 1
+  snap_pause: 1
+  snap_no_pause: 1
+  mixed: 1
+  short_edge: 2
+checks:
+  - calibrate covers full length with no overlap
+  - timeline format on both sides of 59:59 and 1:00:00
+  - model failure writes nothing to ip_output_versions
