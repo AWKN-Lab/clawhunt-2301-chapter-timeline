@@ -19,3 +19,6 @@ checks:
   - calibrate covers full length with no overlap
   - timeline format on both sides of 59:59 and 1:00:00
   - model failure writes nothing to ip_output_versions
+  - model start_seq/end_seq convert to start/end seconds; ms unit rejected
+  - program of exactly 3600 s formats as 1:00:00, never 60:00
+  - illegal model structure / calibration error marks step failed, writes nothing

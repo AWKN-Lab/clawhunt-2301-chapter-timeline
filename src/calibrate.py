@@ -6,9 +6,15 @@ Rules (from the problem statement):
   2) gaps merge into the previous chapter, overlaps cut at the next start;
   3) chapters shorter than 2 minutes merge into the shorter neighbour;
   4) first chapter starts at 00:00; last chapter ends at full duration;
-  5) timeline text "mm:ss title", "hh:mm:ss" when the program exceeds 1 hour;
+  5) timeline text "mm:ss title" when the program is under 1 hour,
+     "hh:mm:ss" when it is 1 hour or longer (duration >= 3600 s, so
+     exactly 3600 s formats as 1:00:00, never 60:00);
   6) model failure or fewer than 2 chapters after calibration -> write
      nothing and mark the step failed (see src/pipeline.py).
+Model chapters arrive as start_seq / end_seq; convert_model_chapters()
+maps them to the start / end seconds calibrate_chapters() takes. The
+sample only accepts seconds: a chapter carrying a millisecond (or any
+non-seconds) unit is rejected, it must be converted to seconds first.
 """
 from __future__ import annotations
 
@@ -18,6 +24,55 @@ SNAP_FALLBACK_SECONDS = 2.0
 SHORT_MIN_SECONDS = 120
 MIN_CHAPTERS = 2
 HOUR_THRESHOLD_SECONDS = 3600
+
+
+def convert_model_chapters(raw_chapters):
+    """Map model-returned chapters to calibrate_chapters() input.
+
+    Model form: [{"start_seq": seconds, "end_seq": seconds,
+                  "title": str, "unit": "s" (optional)}, ...]
+    Calibrate form: [{"start": seconds, "end": seconds, "title": str}, ...]
+    Sample boundary: only seconds are accepted. A chapter carrying a
+    "unit" field must use a seconds unit ("s" / "seconds" / "sec");
+    "ms" / "milliseconds" or any other unit raises ValueError -- convert
+    to seconds before calling this function. A missing start_seq /
+    end_seq, a non-numeric value, a boolean, a non-object chapter, or a
+    non-list input also raises ValueError. Float seconds are truncated
+    to whole seconds.
+    """
+    if not isinstance(raw_chapters, list):
+        raise ValueError(
+            "model chapters must be a list, got %s"
+            % type(raw_chapters).__name__
+        )
+    out = []
+    for i, ch in enumerate(raw_chapters):
+        if not isinstance(ch, dict):
+            raise ValueError("chapter %d is not an object" % i)
+        for field in ("start_seq", "end_seq"):
+            if field not in ch:
+                raise ValueError("chapter %d is missing %s" % (i, field))
+        unit = ch.get("unit", "s")
+        if unit not in ("s", "seconds", "sec"):
+            raise ValueError(
+                "chapter %d has unsupported unit %r: sample only accepts "
+                "seconds, convert to seconds first" % (i, unit)
+            )
+        start = ch["start_seq"]
+        end = ch["end_seq"]
+        if (
+            isinstance(start, bool)
+            or isinstance(end, bool)
+            or not isinstance(start, (int, float))
+            or not isinstance(end, (int, float))
+        ):
+            raise ValueError(
+                "chapter %d start_seq/end_seq must be numbers (seconds)" % i
+            )
+        out.append(
+            {"start": int(start), "end": int(end), "title": str(ch.get("title", ""))}
+        )
+    return out
 
 
 def _clamp(value, duration):
@@ -116,9 +171,13 @@ def calibrate_chapters(chapters, segments, duration):
 
 
 def format_timestamp(seconds, duration_seconds):
-    """Format one timestamp: mm:ss, or hh:mm:ss when the program exceeds 1 hour."""
+    """Format one timestamp: mm:ss under 1 hour, hh:mm:ss at/over 1 hour.
+
+    The switch is duration_seconds >= 3600, so a program of exactly
+    3600 s formats 3600 as 1:00:00, never 60:00.
+    """
     seconds = int(seconds)
-    if duration_seconds > HOUR_THRESHOLD_SECONDS:
+    if duration_seconds >= HOUR_THRESHOLD_SECONDS:
         hours, rem = divmod(seconds, 3600)
         minutes, secs = divmod(rem, 60)
         return "%d:%02d:%02d" % (hours, minutes, secs)

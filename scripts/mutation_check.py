@@ -8,8 +8,14 @@ M5: hour-format threshold 3600 -> 10**9 -> 1:00:00 formats as 60:00.
 M6: minimum chapter count 2 -> 1 -> single-chapter pipeline writes a row.
 M7: start clamping removed -> out-of-bounds case fails coverage.
 M8: pause threshold 0.8 -> 99.0 -> snap-01 no longer snaps to the pause.
+M9 (rework, M5): hour-format switch >= back to > -> exactly 3600 s
+    formats as 60:00 instead of 1:00:00.
+M10 (rework, M4): conversion maps end from start_seq -> mapped end is
+    wrong and the calibrated timeline fails coverage.
+M11 (rework, M6): unified except narrowed to (KeyError, TypeError) ->
+    a ValueError from conversion escapes instead of failing the step.
 Run: python3 scripts/mutation_check.py [python]
-Exit 0 only if all 8 mutations are caught.
+Exit 0 only if all 11 mutations are caught.
 """
 from __future__ import annotations
 
@@ -54,8 +60,8 @@ MUTATIONS = [
     (
         "M5 hour-format-threshold",
         "src/calibrate.py",
-        "if duration_seconds > HOUR_THRESHOLD_SECONDS:",
-        "if duration_seconds > 10 ** 9:",
+        "if duration_seconds >= HOUR_THRESHOLD_SECONDS:",
+        "if duration_seconds >= 10 ** 9:",
         1,
     ),
     (
@@ -77,6 +83,27 @@ MUTATIONS = [
         "src/calibrate.py",
         "PAUSE_MIN_SECONDS = 0.8",
         "PAUSE_MIN_SECONDS = 99.0",
+        1,
+    ),
+    (
+        "M9 hour-switch-gte-to-gt",
+        "src/calibrate.py",
+        "if duration_seconds >= HOUR_THRESHOLD_SECONDS:",
+        "if duration_seconds > HOUR_THRESHOLD_SECONDS:",
+        1,
+    ),
+    (
+        "M10 convert-end-from-start-seq",
+        "src/calibrate.py",
+        '"end": int(end)',
+        '"end": int(start)',
+        1,
+    ),
+    (
+        "M11 unified-except-narrowed",
+        "src/pipeline.py",
+        "except Exception as exc:",
+        "except (KeyError, TypeError) as exc:",
         1,
     ),
 ]

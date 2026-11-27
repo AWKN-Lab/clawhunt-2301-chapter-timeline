@@ -13,6 +13,7 @@ import pytest
 
 from src.calibrate import (
     calibrate_chapters,
+    convert_model_chapters,
     format_timeline,
     format_timestamp,
     validate_coverage,
@@ -163,12 +164,26 @@ def test_validate_coverage_catches_a_short_chapter():
         (3600, 3720, "1:00:00"),
         (3661, 3720, "1:01:01"),
         (3720, 3720, "1:02:00"),
-        (59, 3600, "00:59"),
+        (59, 3600, "0:00:59"),
         (3600, 3601, "1:00:00"),
+        # M5: a program of exactly 3600 s uses hh:mm:ss, never 60:00.
+        (0, 3600, "0:00:00"),
+        (3599, 3600, "0:59:59"),
+        (3600, 3600, "1:00:00"),
+        # Just under one hour stays mm:ss.
+        (3599, 3599, "59:59"),
     ],
 )
 def test_format_timestamp(seconds, duration, expected):
     assert format_timestamp(seconds, duration) == expected
+
+
+def test_format_timeline_exactly_one_hour_uses_hh_mm_ss():
+    chapters = [
+        {"start": 0, "end": 1800, "title": "开场白"},
+        {"start": 1800, "end": 3600, "title": "资源对接"},
+    ]
+    assert format_timeline(chapters, 3600) == "0:00:00 开场白\n0:30:00 资源对接"
 
 
 def test_format_timeline_short_program_uses_mm_ss():
@@ -205,8 +220,8 @@ def test_pipeline_success_writes_one_chapter_row(tmp_path):
     db = tmp_path / "out.sqlite"
     result = run_pipeline(
         lambda: [
-            {"start": 0, "end": 900, "title": "开场白"},
-            {"start": 900, "end": 1800, "title": "资源对接"},
+            {"start_seq": 0, "end_seq": 900, "title": "开场白"},
+            {"start_seq": 900, "end_seq": 1800, "title": "资源对接"},
         ],
         _segments(),
         1800,
@@ -247,7 +262,7 @@ def test_pipeline_model_failure_writes_nothing(tmp_path):
 def test_pipeline_single_chapter_after_calibration_writes_nothing(tmp_path):
     db = tmp_path / "out.sqlite"
     result = run_pipeline(
-        lambda: [{"start": 0, "end": 1800, "title": "整期"}],
+        lambda: [{"start_seq": 0, "end_seq": 1800, "title": "整期"}],
         _segments(),
         1800,
         PROMPT_VERSION,
@@ -274,3 +289,145 @@ def test_pipeline_empty_model_result_writes_nothing(tmp_path):
         assert count_chapters(conn) == 0
     finally:
         conn.close()
+
+# ---- M4: model start_seq/end_seq -> calibrate start/end (seconds) ----
+
+def test_convert_model_chapters_maps_seq_to_seconds():
+    raw = [
+        {"start_seq": 0, "end_seq": 900, "title": "开场白"},
+        {"start_seq": 900, "end_seq": 1800, "title": "资源对接", "unit": "s"},
+    ]
+    assert convert_model_chapters(raw) == [
+        {"start": 0, "end": 900, "title": "开场白"},
+        {"start": 900, "end": 1800, "title": "资源对接"},
+    ]
+
+
+def test_convert_model_chapters_float_seconds_truncate():
+    raw = [{"start_seq": 0.0, "end_seq": 900.9, "title": "开场白"}]
+    assert convert_model_chapters(raw) == [
+        {"start": 0, "end": 900, "title": "开场白"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        [{"start_seq": 0, "title": "缺 end_seq"}],
+        [{"end_seq": 900, "title": "缺 start_seq"}],
+        [{"start_seq": 0, "end_seq": 900, "title": "毫秒", "unit": "ms"}],
+        [{"start_seq": 0, "end_seq": 900, "title": "毫秒", "unit": "milliseconds"}],
+        [{"start_seq": "0", "end_seq": 900, "title": "字符串"}],
+        [{"start_seq": 0, "end_seq": None, "title": "空值"}],
+        [{"start_seq": True, "end_seq": 900, "title": "布尔值"}],
+        {"start_seq": 0, "end_seq": 900},
+        ["not-a-dict"],
+    ],
+    ids=[
+        "missing-end-seq",
+        "missing-start-seq",
+        "unit-ms",
+        "unit-milliseconds",
+        "string-seq",
+        "none-seq",
+        "bool-seq",
+        "not-a-list",
+        "chapter-not-a-dict",
+    ],
+)
+def test_convert_model_chapters_rejects_illegal_input(raw):
+    with pytest.raises(ValueError):
+        convert_model_chapters(raw)
+
+
+def test_convert_model_chapters_accepts_explicit_seconds_unit():
+    raw = [
+        {"start_seq": 0, "end_seq": 900, "title": "a", "unit": "seconds"},
+        {"start_seq": 900, "end_seq": 1800, "title": "b", "unit": "sec"},
+    ]
+    assert convert_model_chapters(raw) == [
+        {"start": 0, "end": 900, "title": "a"},
+        {"start": 900, "end": 1800, "title": "b"},
+    ]
+
+
+# ---- M6: illegal model structure / calibration error -> step fails, no write ----
+
+def _assert_pipeline_failed_without_write(result, db):
+    assert result["ok"] is False
+    assert result["step_failed"] is True
+    assert result["wrote"] is False
+    conn = open_store(db)
+    try:
+        assert count_chapters(conn) == 0
+    finally:
+        conn.close()
+
+
+def test_pipeline_illegal_structure_missing_field_writes_nothing(tmp_path):
+    db = tmp_path / "out.sqlite"
+    result = run_pipeline(
+        lambda: [{"start_seq": 0, "title": "缺 end_seq"}],
+        _segments(),
+        1800,
+        PROMPT_VERSION,
+        db,
+    )
+    _assert_pipeline_failed_without_write(result, db)
+
+
+def test_pipeline_illegal_structure_wrong_type_writes_nothing(tmp_path):
+    db = tmp_path / "out.sqlite"
+    result = run_pipeline(
+        lambda: [
+            {"start_seq": "0", "end_seq": 900, "title": "开场白"},
+            {"start_seq": 900, "end_seq": 1800, "title": "资源对接"},
+        ],
+        _segments(),
+        1800,
+        PROMPT_VERSION,
+        db,
+    )
+    _assert_pipeline_failed_without_write(result, db)
+
+
+def test_pipeline_illegal_structure_not_a_list_writes_nothing(tmp_path):
+    db = tmp_path / "out.sqlite"
+    result = run_pipeline(
+        lambda: {"start_seq": 0, "end_seq": 1800},
+        _segments(),
+        1800,
+        PROMPT_VERSION,
+        db,
+    )
+    _assert_pipeline_failed_without_write(result, db)
+
+
+def test_pipeline_illegal_structure_millisecond_unit_writes_nothing(tmp_path):
+    db = tmp_path / "out.sqlite"
+    result = run_pipeline(
+        lambda: [
+            {"start_seq": 0, "end_seq": 900000, "title": "开场白", "unit": "ms"},
+            {"start_seq": 900000, "end_seq": 1800000, "title": "资源对接", "unit": "ms"},
+        ],
+        _segments(),
+        1800,
+        PROMPT_VERSION,
+        db,
+    )
+    _assert_pipeline_failed_without_write(result, db)
+
+
+def test_pipeline_calibration_exception_writes_nothing(tmp_path):
+    db = tmp_path / "out.sqlite"
+    result = run_pipeline(
+        lambda: [
+            {"start_seq": 0, "end_seq": 900, "title": "开场白"},
+            {"start_seq": 900, "end_seq": 1800, "title": "资源对接"},
+        ],
+        None,
+        1800,
+        PROMPT_VERSION,
+        db,
+    )
+    _assert_pipeline_failed_without_write(result, db)

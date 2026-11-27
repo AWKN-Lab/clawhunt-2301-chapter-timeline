@@ -6,4 +6,7 @@ M5 hour-format-threshold: CAUGHT
 M6 min-chapters-2-to-1: CAUGHT
 M7 start-clamping: CAUGHT
 M8 pause-threshold-0.8-to-99: CAUGHT
-MUTATION CHECK: PASS (8/8)
+M9 hour-switch-gte-to-gt: CAUGHT
+M10 convert-end-from-start-seq: CAUGHT
+M11 unified-except-narrowed: CAUGHT
+MUTATION CHECK: PASS (11/11)
